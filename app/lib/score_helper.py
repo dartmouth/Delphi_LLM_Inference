@@ -19,6 +19,44 @@ DEFAULT_LIKERT_MAP = {
     "Strongly agree": 5,
 }
 
+# Answer shown in the survey for panelists who feel unable to rate a statement.
+# It is deliberately NOT part of DEFAULT_LIKERT_MAP: it has no numeric value, so
+# it is excluded from means, the ridgeline plot and consensus calculations
+# (map_likert_to_numeric coerces it to NaN), but it is counted in the
+# statistics table and the answer-percentage plot.
+UNQUALIFIED_LABEL = "I am unqualified to answer"
+UNQUALIFIED_COLOR = "#9e9e9e"
+
+
+def categories_with_unqualified(likert_map: dict, include_unqualified: bool = True) -> list:
+    """Answer categories for counting: the Likert labels, plus the 'unqualified' one."""
+    cats = list(likert_map.keys())
+    if include_unqualified and likert_map and UNQUALIFIED_LABEL not in cats:
+        cats.append(UNQUALIFIED_LABEL)
+    return cats
+
+
+def _clean_answers(df: pd.DataFrame) -> pd.DataFrame:
+    """Strip whitespace from text answers and canonicalise the 'unqualified' label
+    (case-insensitive) so it matches UNQUALIFIED_LABEL exactly."""
+    target = UNQUALIFIED_LABEL.lower()
+
+    def clean(x):
+        if isinstance(x, str):
+            x = x.strip()
+            if x.lower() == target:
+                return UNQUALIFIED_LABEL
+        return x
+
+    return df.apply(lambda col: col.map(clean))
+
+
+def count_unqualified(df: pd.DataFrame, questions: list = None) -> pd.Series:
+    """Number of 'I am unqualified to answer' responses per question."""
+    cols = list(questions) if questions is not None else list(df.columns)
+    cleaned = _clean_answers(df[cols])
+    return (cleaned == UNQUALIFIED_LABEL).sum()
+
 
 def load_data(file, sheet_name=0) -> pd.DataFrame:
     """Read an uploaded (or path-like) CSV or Excel file into a DataFrame."""
@@ -85,7 +123,7 @@ def map_likert_to_numeric(df: pd.DataFrame, likert_map: dict = None) -> pd.DataF
     """Strip whitespace from text answers, map them to a numeric Likert scale,
     and coerce anything left (including already-numeric data) to numbers."""
     likert_map = likert_map or {}
-    cleaned = df.apply(lambda col: col.map(lambda x: x.strip() if isinstance(x, str) else x))
+    cleaned = _clean_answers(df)
     mapped = cleaned.replace(likert_map) if likert_map else cleaned
     return mapped.apply(pd.to_numeric, errors="coerce")
 
@@ -111,7 +149,7 @@ def compute_answer_counts(df: pd.DataFrame, categories: list) -> pd.DataFrame:
     `map_likert_to_numeric`'s cleaning step. Categories with no matching
     answers for a question are filled with 0.
     """
-    cleaned = df.apply(lambda col: col.map(lambda x: x.strip() if isinstance(x, str) else x))
+    cleaned = _clean_answers(df)
     counts = cleaned.apply(lambda col: col.value_counts().reindex(categories, fill_value=0))
     return counts.astype(int).T
 
@@ -139,15 +177,20 @@ def combine_categories(answer_counts: pd.DataFrame, groups: list[list[str]]) -> 
     return pd.DataFrame(combined, index=answer_counts.index).astype(int)
 
 
-def compute_mode_answer(answer_counts: pd.DataFrame) -> pd.Series:
+def compute_mode_answer(answer_counts: pd.DataFrame, exclude: list = None) -> pd.Series:
     """Most-selected category per question, formatted as 'Category (count/total)'.
 
     `answer_counts` is the per-question x per-category count table returned by
     `compute_answer_counts`. Ties keep the first category in column order.
+    Columns named in `exclude` (e.g. the 'unqualified' answer) can't be the mode,
+    but still count toward the total.
     """
     totals = answer_counts.sum(axis=1)
-    top_category = answer_counts.idxmax(axis=1)
-    top_count = answer_counts.max(axis=1)
+    candidates = answer_counts.drop(columns=[c for c in (exclude or []) if c in answer_counts.columns])
+    if candidates.empty:
+        candidates = answer_counts
+    top_category = candidates.idxmax(axis=1)
+    top_count = candidates.max(axis=1)
     return top_category + " (" + top_count.astype(str) + "/" + totals.astype(str) + ")"
 
 
@@ -158,6 +201,7 @@ def build_stats_table(
     group_map: pd.Series = None,
     combine_groups: list = None,
     show_count: bool = False,
+    include_unqualified: bool = True,
 ):
     """Build the per-question statistics table shown on the Delphi Analysis 2 page.
 
@@ -165,6 +209,10 @@ def build_stats_table(
     the table holds Total, Most selected and one percentage column per answer
     category (optionally merged via `combine_groups`; with `show_count` each cell
     reads '40.0% (4)'). Without one it only holds the Total of non-missing answers.
+    The 'I am unqualified to answer' answer gets its own column and counts toward
+    Total and the percentages when `include_unqualified` is True; when False it is
+    dropped and the percentages are computed over the Likert answers only. It is
+    never reported as "Most selected".
     Group / Question ID columns are prepended from `group_map` when given,
     otherwise parsed from the column names.
 
@@ -175,11 +223,15 @@ def build_stats_table(
     stats_table["Total"] = df_raw[list(questions)].notna().sum()
     percents = answer_counts = None
     if likert_map:
-        answer_counts = compute_answer_counts(df_raw[list(questions)], list(likert_map.keys()))
+        answer_counts = compute_answer_counts(
+            df_raw[list(questions)], categories_with_unqualified(likert_map, include_unqualified)
+        )
         if combine_groups:
+            known = set(answer_counts.columns)
+            combine_groups = [[m for m in g if m in known] for g in combine_groups]
             answer_counts = combine_categories(answer_counts, combine_groups)
         stats_table["Total"] = answer_counts.sum(axis=1)
-        stats_table["Most selected"] = compute_mode_answer(answer_counts)
+        stats_table["Most selected"] = compute_mode_answer(answer_counts, exclude=[UNQUALIFIED_LABEL])
         percents = answer_counts.div(stats_table["Total"].replace(0, pd.NA), axis=0) * 100
         formatted = percents.copy().astype(object)
         for col in answer_counts.columns:
@@ -274,6 +326,7 @@ def plot_answer_percentages(
         pct = percents[col].fillna(0).astype(float)
         fig.add_trace(
             go.Bar(
+                marker_color=UNQUALIFIED_COLOR if col == UNQUALIFIED_LABEL else None,
                 x=pct,
                 y=percents.index,
                 orientation="h",

@@ -2,7 +2,7 @@ import sys
 from io import BytesIO
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.append(str(APP_DIR))
 
@@ -11,10 +11,13 @@ import streamlit as st
 
 from lib.score_helper import (
     DEFAULT_LIKERT_MAP,
+    UNQUALIFIED_LABEL,
     build_stats_table,
+    categories_with_unqualified,
     compute_consensus_reached,
     compute_mean_scores,
     compute_percent_agreement,
+    count_unqualified,
     load_data,
     map_likert_to_numeric,
     plot_answer_percentages,
@@ -66,8 +69,20 @@ use_default_map = st.sidebar.checkbox(
     value=True,
 )
 likert_map = DEFAULT_LIKERT_MAP if use_default_map else {}
+include_unqualified = True
 if use_default_map:
     st.sidebar.table(pd.Series(likert_map, name="Value"))
+    include_unqualified = st.sidebar.toggle(
+        f"Include '{UNQUALIFIED_LABEL}' in statistics and plot",
+        value=True,
+        help="When off, those answers are dropped and percentages are computed "
+        "over the Likert answers only.",
+    )
+    st.sidebar.caption(
+        f"'{UNQUALIFIED_LABEL}' has no numeric value: it is counted in the "
+        "statistics and plot but excluded from mean scores, the ridgeline "
+        "and consensus."
+    )
 else:
     st.sidebar.caption(
         "Values will be parsed as numbers as-is; non-numeric text becomes missing."
@@ -88,7 +103,7 @@ if mean_scores.empty:
 st.subheader("Statistics")
 groups, show_count = [], False
 if likert_map:
-    categories = list(likert_map.keys())
+    categories = categories_with_unqualified(likert_map, include_unqualified)
     with st.expander("Combine answer categories"):
         n_groups = st.number_input("Number of combined groups", 0, 5, 0, step=1)
         used = set()
@@ -109,6 +124,7 @@ stats_table, percents, answer_counts = build_stats_table(
     group_map=group_map,
     combine_groups=groups,
     show_count=show_count,
+    include_unqualified=include_unqualified,
 )
 st.dataframe(stats_table)
 
@@ -120,6 +136,14 @@ else:
     st.info("Enable the Likert text mapping in the sidebar to plot answer percentages.")
 
 st.subheader("Rating distribution by question")
+unq = count_unqualified(df_raw, mean_scores.index.tolist())
+if unq.sum():
+    st.caption(
+        f"{int(unq.sum())} '{UNQUALIFIED_LABEL}' answer(s) across {int((unq > 0).sum())} "
+        "question(s) are excluded from these ratings."
+    )
+    with st.expander(f"'{UNQUALIFIED_LABEL}' count per question"):
+        st.dataframe(unq[unq > 0].rename("Count"))
 st.sidebar.header("Consensus zone (for ridgeline colors)")
 default_lo = max(scale_min, scale_max - 2)
 consensus_lo, consensus_hi = st.sidebar.slider(

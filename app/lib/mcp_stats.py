@@ -22,7 +22,9 @@ from mcp.server.fastmcp import FastMCP
 
 from lib.score_helper import (
     DEFAULT_LIKERT_MAP,
+    UNQUALIFIED_LABEL,
     build_stats_table,
+    categories_with_unqualified,
     compute_consensus_reached,
     compute_mean_scores,
     compute_percent_agreement,
@@ -155,6 +157,7 @@ def build_statistics_table(
     custom_likert_map: dict[str, float] | None = None,
     combine_groups: list[list[str]] | None = None,
     show_count: bool = False,
+    include_unqualified: bool = True,
 ) -> str:
     """Build the per-question statistics table as markdown (and save it as CSV).
 
@@ -172,6 +175,9 @@ def build_statistics_table(
             [["Agree", "Strongly agree"], ["Disagree", "Strongly disagree"]].
             Categories not listed stay separate.
         show_count: show cells as "40.0% (4)" instead of "40.0%".
+        include_unqualified: count the "I am unqualified to answer" answer as its
+            own category (it has no numeric value, so it never affects means or
+            consensus). If False it is dropped and percentages use Likert answers only.
     """
     sheet = int(sheet_name) if str(sheet_name).isdigit() else sheet_name
     df_raw, group_map = _load(file_name, sheet)
@@ -179,10 +185,13 @@ def build_statistics_table(
     _, mean_scores = _score(df_raw, question_cols, likert_map)
 
     if combine_groups:
-        unknown = {c for g in combine_groups for c in g} - set(likert_map)
+        unknown = {c for g in combine_groups for c in g} - set(
+            categories_with_unqualified(likert_map, include_unqualified)
+        )
         if unknown:
             raise ValueError(
-                f"Unknown answer categories {sorted(unknown)}; valid: {list(likert_map)}."
+                f"Unknown answer categories {sorted(unknown)}; valid: "
+                f"{categories_with_unqualified(likert_map, include_unqualified)}."
             )
     table, _, _ = build_stats_table(
         df_raw,
@@ -191,6 +200,7 @@ def build_statistics_table(
         group_map=group_map,
         combine_groups=combine_groups,
         show_count=show_count,
+        include_unqualified=include_unqualified,
     )
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     csv_path = OUTPUT_DIR / f"{Path(file_name).stem}_statistics.csv"

@@ -7,7 +7,7 @@ Data analytics Agentic tool
 Upload a CSV/Excel file in the sidebar of the chat page and ask, e.g.
 *"Create the statistics table"* or *"Merge Agree and Strongly agree, show counts"*.
 
-`app/lib/mcp_stats.py` is an MCP server (stdio) that `Main.py` launches per request.
+`app/lib/mcp_stats.py` is an MCP server (stdio) that `archives/Main.py` launches per request.
 It wraps `app/lib/score_helper.py`, the same code behind the Delphi Analysis 2 page.
 
 | Tool | Purpose |
