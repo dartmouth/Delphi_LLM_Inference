@@ -9,14 +9,11 @@ import threading
 from pathlib import Path
 
 import streamlit as st
-from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_dartmouth.exceptions import InvalidKeyError, ModelNotFoundError
 from langchain_dartmouth.llms import ChatDartmouth
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.prebuilt import create_react_agent
-
-load_dotenv()
 
 st.set_page_config(page_title="Data Analytics Agent", page_icon="💬")
 
@@ -31,13 +28,12 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-API_KEY = os.environ.get("DARTMOUTH_CHAT_API_KEY")
+API_KEY = os.environ.get("DARTMOUTH_CHAT_API_KEY") or st.sidebar.text_input(
+    "Dartmouth Chat API key", type="password"
+)
 
 if not API_KEY:
-    st.error(
-        "DARTMOUTH_CHAT_API_KEY is not set. Add it to your `.env` file or "
-        "environment before running the app."
-    )
+    st.info("Enter your Dartmouth Chat API key in the sidebar to continue.")
     st.stop()
 
 
